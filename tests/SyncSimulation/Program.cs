@@ -1,0 +1,257 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
+using JellyfinDiscordAuth;
+using JellyfinDiscordAuth.Configuration;
+using JellyfinDiscordAuth.Services;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Serialization;
+using Microsoft.Extensions.Logging;
+
+// ---------------------------------------------------------------------------
+// Simulation of a fresh Discord signup against the real DiscordUserSyncService.
+// The fake user manager starts every new user with Jellyfin's creation
+// defaults (AddDefaultPermissions => EnableAllFolders=true), which is exactly
+// the state that left coffee/gracey with all-library access in production.
+// ---------------------------------------------------------------------------
+
+var failures = new List<string>();
+
+void Check(bool ok, string what)
+{
+    Console.WriteLine((ok ? "  PASS  " : "  FAIL  ") + what);
+    if (!ok) failures.Add(what);
+}
+
+bool Perm(User u, PermissionKind k) => u.Permissions.FirstOrDefault(p => p.Kind == k)?.Value ?? false;
+string[] Folders(User u) => u.GetPreference(PreferenceKind.EnabledFolders);
+
+var tempDir = Path.Combine(Path.GetTempPath(), "discord-sim-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(tempDir);
+
+var plugin = new DiscordAuthPlugin(
+    DispatchProxy.Create<IApplicationPaths, StringProxy>(),
+    DispatchProxy.Create<IXmlSerializer, DefaultProxy>(),
+    NullLogger<DiscordAuthPlugin>.Instance);
+
+var config = new PluginConfiguration
+{
+    ServerUrl = "https://jellyfin.coffeepot.cc",
+    ClientId = "1585791353877434493",
+    ServerId = "1212187910141644870",
+    AdminRoleId = "1212250004681658380",
+    LibraryRoleMappings = new List<LibraryRoleMapping>
+    {
+        // Live production mappings (all UseDefaultAssign=false).
+        new() { LibraryId = "4e985111ed7f570b595204d82adb02f3", RoleId = "1212250004681658380" },
+        new() { LibraryId = "9d7ad6afe9afa2dab1a2f6e00ad28fa6", RoleId = "1212250004681658380" },
+        new() { LibraryId = "ee75511ae395034b1e7e657707b15125", RoleId = "1212250004681658380" },
+        new() { LibraryId = "f137a2dd21bbc1b99aa5c0f6bf02a805", RoleId = "1212576574704975912" },
+        new() { LibraryId = "7e64e319657a9516ec78490da03edccb", RoleId = "1507775710628937971" },
+        new() { LibraryId = "a656b907eb3a73532e40e44b968d0225", RoleId = "1212576574704975912" },
+    },
+    DiscordUserData = new SerializableDictionary<Guid, DiscordUser>(),
+};
+// BasePlugin.Configuration has a non-public setter; inject the test config via reflection.
+typeof(DiscordAuthPlugin).GetProperty("Configuration")!.SetValue(plugin, config);
+
+var userStore = new FakeUserStore();
+var userManager = DispatchProxy.Create<IUserManager, UserManagerProxy>();
+UserManagerProxy.Bind(userManager, userStore);
+
+var libraries = new List<VirtualFolderInfo>
+{
+    new() { Name = "Movies", ItemId = "4e985111ed7f570b595204d82adb02f3" },
+    new() { Name = "TV", ItemId = "9d7ad6afe9afa2dab1a2f6e00ad28fa6" },
+    new() { Name = "Anime", ItemId = "ee75511ae395034b1e7e657707b15125" },
+    new() { Name = "Family", ItemId = "f137a2dd21bbc1b99aa5c0f6bf02a805" },
+    new() { Name = "Classics", ItemId = "7e64e319657a9516ec78490da03edccb" },
+    new() { Name = "Kids", ItemId = "a656b907eb3a73532e40e44b968d0225" },
+};
+var libraryManager = DispatchProxy.Create<ILibraryManager, LibraryManagerProxy>();
+LibraryManagerProxy.Bind(libraryManager, libraries);
+
+var sync = new DiscordUserSyncService(userManager, libraryManager, NullLogger<DiscordUserSyncService>.Instance);
+
+async Task<User> NewSignup(string jellyfinName, string discordId, params DiscordRoleInfo[] roles)
+{
+    // Persist the Discord link BEFORE syncing, as the OAuth flow does.
+    var user = await userStore.CreateUserAsync(jellyfinName);
+    config.DiscordUserData[user.Id] = new DiscordUser { Id = discordId, Username = jellyfinName, Global_name = jellyfinName };
+    await sync.ApplyDiscordRolesAsync(user, roles);
+    return user;
+}
+
+// 1. Non-admin mapped role (Captain Cobvious case): exactly the two mapped libraries.
+Console.WriteLine("Case 1: new signup, mapped non-admin role");
+var u1 = await NewSignup("captain", "1001", new DiscordRoleInfo("1212576574704975912", "Family Fans"));
+Check(Perm(u1, PermissionKind.EnableAllFolders) == false, "EnableAllFolders=false (not creation default)");
+Check(Perm(u1, PermissionKind.IsAdministrator) == false, "not admin");
+Check(Perm(u1, PermissionKind.IsDisabled) == false, "not disabled");
+var f1 = Folders(u1).Select(Guid.Parse).ToHashSet();
+Check(f1.SetEquals(new[]
+{
+    Guid.Parse("f137a2dd-21bb-c1b9-9aa5-c0f6bf02a805"),
+    Guid.Parse("a656b907-eb3a-7353-2e40-e44b968d0225"),
+}), "EnabledFolders = exactly the two libraries mapped to the role");
+
+// 2. Admin role: all libraries, admin.
+Console.WriteLine("Case 2: new signup, admin role");
+var u2 = await NewSignup("adminfan", "1002", new DiscordRoleInfo("1212250004681658380", "Admin"));
+Check(Perm(u2, PermissionKind.IsAdministrator) == true, "admin");
+Check(Perm(u2, PermissionKind.EnableAllFolders) == true, "EnableAllFolders=true");
+Check(Folders(u2).Length == 0, "EnabledFolders empty (all access)");
+
+// 3. Unmapped role only: deny-by-default (the coffee/gracey failure mode).
+Console.WriteLine("Case 3: new signup, unmapped role only");
+var u3 = await NewSignup("newbie", "1003", new DiscordRoleInfo("999999999999999999", "Random"));
+Check(Perm(u3, PermissionKind.EnableAllFolders) == false, "EnableAllFolders=false");
+Check(Folders(u3).Length == 0, "EnabledFolders empty");
+Check(Perm(u3, PermissionKind.IsDisabled) == false, "not disabled");
+
+// 4. No roles beyond @everyone: disabled.
+Console.WriteLine("Case 4: new signup, no roles");
+var u4 = await NewSignup("noroles", "1004");
+Check(Perm(u4, PermissionKind.IsDisabled) == true, "IsDisabled=true");
+
+// 5. Stale link pruning: link points at a deleted Jellyfin user.
+Console.WriteLine("Case 5: stale Discord link");
+var orphan = Guid.NewGuid();
+config.DiscordUserData[orphan] = new DiscordUser { Id = "1005", Username = "ghost", Global_name = "ghost" };
+var resolved = sync.ResolveUserByDiscordId("1005");
+Check(resolved == null, "ResolveUserByDiscordId returns null for orphan");
+Check(!config.DiscordUserData.ContainsKey(orphan), "stale link pruned");
+
+// 6. Name-fallback when no mappings exist.
+Console.WriteLine("Case 6: no mappings, role-name match");
+var savedMappings = config.LibraryRoleMappings;
+config.LibraryRoleMappings = new List<LibraryRoleMapping>();
+var u6 = await NewSignup("namematch", "1006", new DiscordRoleInfo("4242", "Movies"));
+var f6 = Folders(u6).Select(Guid.Parse).ToHashSet();
+Check(f6.SetEquals(new[] { Guid.Parse("4e985111-ed7f-570b-5952-04d82adb02f3") }), "role name 'Movies' grants Movies only");
+config.LibraryRoleMappings = savedMappings;
+
+Console.WriteLine();
+Console.WriteLine(failures.Count == 0
+    ? "ALL SIMULATION CASES PASSED"
+    : $"{failures.Count} FAILURE(S): {string.Join("; ", failures)}");
+return failures.Count == 0 ? 0 : 1;
+
+// ---------------------------------------------------------------------------
+// Fakes
+// ---------------------------------------------------------------------------
+
+public sealed class FakeUserStore
+{
+    public readonly Dictionary<Guid, User> ById = new();
+    public int UpdateCalls;
+
+    public Task<User> CreateUserAsync(string name)
+    {
+        var user = new User(name, "Discord", "Discord") { Id = Guid.NewGuid() };
+        user.AddDefaultPermissions();
+        user.AddDefaultPreferences();
+        ById[user.Id] = user;
+        return Task.FromResult(user);
+    }
+
+    public User? GetUserById(Guid id) => ById.TryGetValue(id, out var u) ? u : null;
+    public User? GetUserByName(string name) => ById.Values.FirstOrDefault(u => u.Username == name);
+}
+
+public class UserManagerProxy : DispatchProxy
+{
+    private static FakeUserStore _store = null!;
+
+    public static void Bind(IUserManager proxy, FakeUserStore store) => _store = store;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        var name = method!.Name;
+        return name switch
+        {
+            "GetUserById" => _store.GetUserById((Guid)args![0]!),
+            "GetUserByName" => _store.GetUserByName((string)args![0]!),
+            "CreateUserAsync" => _store.CreateUserAsync((string)args![0]!),
+            "UpdateUserAsync" => (_store.UpdateCalls++, Task.CompletedTask),
+            _ => DefaultValue.Of(method.ReturnType),
+        };
+    }
+}
+
+public class LibraryManagerProxy : DispatchProxy
+{
+    private static List<VirtualFolderInfo> _libraries = null!;
+
+    public static void Bind(ILibraryManager proxy, List<VirtualFolderInfo> libraries) => _libraries = libraries;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        return method!.Name switch
+        {
+            "GetVirtualFolders" => _libraries,
+            _ => DefaultValue.Of(method.ReturnType),
+        };
+    }
+}
+
+/// <summary>Returns a temp-dir path for every string property.</summary>
+public class StringProxy : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+        method!.ReturnType == typeof(string) ? Path.GetTempPath() : DefaultValue.Of(method.ReturnType);
+}
+
+/// <summary>Returns default values (CompletedTask for Task-returning methods).</summary>
+public class DefaultProxy : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? method, object?[]? args) => DefaultValue.Of(method!.ReturnType);
+}
+
+public static class DefaultValue
+{
+    public static object? Of(Type t)
+    {
+        if (t == typeof(void))
+        {
+            return null;
+        }
+
+        if (t == typeof(Task))
+        {
+            return Task.CompletedTask;
+        }
+
+        if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(Task<>))
+        {
+            var inner = t.GetGenericArguments()[0];
+            var result = inner.IsValueType ? Activator.CreateInstance(inner) : null;
+            return typeof(Task).GetMethod(nameof(Task.FromResult), BindingFlags.Public | BindingFlags.Static)!
+                .MakeGenericMethod(inner).Invoke(null, new[] { result });
+        }
+
+        if (t.IsValueType)
+        {
+            return Activator.CreateInstance(t);
+        }
+
+        return null;
+    }
+}
+
+public sealed class NullLogger<T> : ILogger<T>
+{
+    public static readonly NullLogger<T> Instance = new();
+    public IDisposable? BeginScope<TState>(TState state) => null;
+    public bool IsEnabled(LogLevel logLevel) => false;
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) { }
+}

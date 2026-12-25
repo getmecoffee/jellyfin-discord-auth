@@ -32,7 +32,7 @@ upgrades in place and keeps its configuration. It is not a fork.
 - `EnableAllFolders` is always set explicitly (no longer left at the
   creation-time default when no admin role is configured).
 - Configuration data endpoint requires admin authentication.
-- Real assembly version (1.3.0.0) so the UI reports the correct version.
+- Real assembly version (1.0.0.0) matching the package version, so the UI reports the correct version.
 
 ## Build
 

@@ -1,6 +1,6 @@
 {
   "category": "Authentication",
-  "changelog": "1.3.0.0: Fix library access sync silently failing for users whose Discord display name differs from their username. Persist user links before syncing. Fetch roles via Discord REST at login so sync works when the bot gateway is down. Prune stale user links. Admin-only configuration data endpoint. Correct assembly version so the UI shows the real version.",
+  "changelog": "1.0.0.0: Initial release. Clean-room reimplementation of Discord OAuth sign-in with role-based library access. Syncs from Discord roles, persists user links before syncing, fetches roles via Discord REST at login, prunes stale user links, and restricts configuration data to admins.",
   "description": "Sign in to Jellyfin with Discord and synchronize library access from Discord server roles.",
   "guid": "359a7d2a-1c54-4e70-abbb-01bc73f098cf",
   "name": "Discord Authentication",
@@ -8,7 +8,7 @@
   "owner": "getmecoffee",
   "targetAbi": "12.0.0",
   "timestamp": "2026-12-25T00:00:00.0000000Z",
-  "version": "1.3.0.0",
+  "version": "1.0.0.0",
   "status": "Active",
   "autoUpdate": true,
   "imagePath": "",
