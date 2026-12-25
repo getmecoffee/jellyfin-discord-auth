@@ -268,7 +268,54 @@ public class DiscordOAuthService
         }
     }
 
-    private async Task<List<DiscordRoleInfo>?> FetchMemberRolesAsync(HttpClient httpClient, string serverId, string discordUserId)
+    /// <summary>
+    /// Looks up a Discord user in the configured server via the bot token and
+    /// returns their identity, or null if they are not a member (or the
+    /// lookup failed). Used by the admin linking tool.
+    /// </summary>
+    public async Task<DiscordUser?> GetGuildMemberAsync(string discordUserId)
+    {
+        try
+        {
+            var serverId = Config.ServerId?.Trim() ?? string.Empty;
+            if (!ulong.TryParse(serverId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedServerId)
+                || !ulong.TryParse(discordUserId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedUserId))
+            {
+                return null;
+            }
+
+            var botClient = _httpClientFactory.CreateClient();
+            botClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bot", Config.BotToken?.Trim() ?? string.Empty);
+
+            var response = await botClient.GetAsync($"https://discord.com/api/v10/guilds/{parsedServerId}/members/{parsedUserId}").ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Admin member lookup for {DiscordId} returned {Status}.", discordUserId, response.StatusCode);
+                return null;
+            }
+
+            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("user", out var userElement))
+            {
+                return null;
+            }
+
+            return JsonConvert.DeserializeObject<DiscordUser>(userElement.GetRawText());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Guild member lookup failed for {DiscordId}.", discordUserId);
+            return null;
+        }
+    }
+
+    /// <summary>Fetches a guild member's roles via the Discord REST API, creating the HTTP client internally.</summary>
+    public Task<List<DiscordRoleInfo>?> FetchMemberRolesForUserAsync(string serverId, string discordUserId) =>
+        FetchMemberRolesAsync(_httpClientFactory.CreateClient(), serverId, discordUserId);
+
+    /// <summary>Fetches a guild member's roles via the Discord REST API (bot token).</summary>
+    public async Task<List<DiscordRoleInfo>?> FetchMemberRolesAsync(HttpClient httpClient, string serverId, string discordUserId)
     {
         try
         {

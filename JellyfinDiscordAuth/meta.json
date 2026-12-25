@@ -1,6 +1,6 @@
 {
   "category": "Authentication",
-  "changelog": "1.0.0.0: Initial release. Clean-room reimplementation of Discord OAuth sign-in with role-based library access. Syncs from Discord roles, persists user links before syncing, fetches roles via Discord REST at login, prunes stale user links, and restricts configuration data to admins.",
+  "changelog": "1.1.0.0: Add admin account-linking tool: link existing Jellyfin accounts to Discord users by ID (with immediate permission sync) and unlink them. 1.0.0.0: Initial release. Clean-room reimplementation of Discord OAuth sign-in with role-based library access.",
   "description": "Sign in to Jellyfin with Discord and synchronize library access from Discord server roles.",
   "guid": "359a7d2a-1c54-4e70-abbb-01bc73f098cf",
   "name": "Discord Authentication",
@@ -8,7 +8,7 @@
   "owner": "getmecoffee",
   "targetAbi": "12.0.0",
   "timestamp": "2026-12-25T00:00:00.0000000Z",
-  "version": "1.0.0.0",
+  "version": "1.1.0.0",
   "status": "Active",
   "autoUpdate": true,
   "imagePath": "",

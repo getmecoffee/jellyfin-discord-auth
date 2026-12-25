@@ -5,8 +5,11 @@ using System.Linq;
 using System.Net.Mime;
 using System.Reflection;
 using System.Threading.Tasks;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Enums;
 using JellyfinDiscordAuth.Services;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -14,7 +17,7 @@ using Microsoft.Extensions.Logging;
 
 namespace JellyfinDiscordAuth.Api;
 
-/// <summary>API controller for the Discord OAuth2 login flow and configuration data.</summary>
+/// <summary>API controller for the Discord OAuth2 login flow, configuration data, and admin account linking.</summary>
 [ApiController]
 [Route("DiscordAuth")]
 public class DiscordController : ControllerBase
@@ -22,18 +25,99 @@ public class DiscordController : ControllerBase
     private readonly ILibraryManager _libraryManager;
     private readonly DiscordBotService _discordBotService;
     private readonly DiscordOAuthService _oauthService;
+    private readonly DiscordAdminLinkService _adminLinkService;
+    private readonly IAuthorizationContext _authorizationContext;
     private readonly ILogger<DiscordController> _logger;
 
     public DiscordController(
         ILibraryManager libraryManager,
         DiscordBotService discordBotService,
         DiscordOAuthService oauthService,
+        DiscordAdminLinkService adminLinkService,
+        IAuthorizationContext authorizationContext,
         ILogger<DiscordController> logger)
     {
         _libraryManager = libraryManager;
         _discordBotService = discordBotService;
         _oauthService = oauthService;
+        _adminLinkService = adminLinkService;
+        _authorizationContext = authorizationContext;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Verifies the caller is an authenticated Jellyfin administrator.
+    /// Returns null and writes a 401/403 response when the check fails.
+    /// </summary>
+    private async Task<AuthorizationInfo?> RequireAdminAsync()
+    {
+        var info = await _authorizationContext.GetAuthorizationInfo(HttpContext).ConfigureAwait(false);
+        if (info?.IsAuthenticated != true || info.User == null)
+        {
+            return null;
+        }
+
+        if (!info.User.HasPermission(PermissionKind.IsAdministrator))
+        {
+            _logger.LogWarning("Non-admin user {UserId} attempted to use the Discord admin tools.", info.UserId);
+            return null;
+        }
+
+        return info;
+    }
+
+    /// <summary>Lists every Jellyfin user and their Discord link state. Admin-only.</summary>
+    [HttpGet("Admin/LinkStatus")]
+    [Authorize]
+    [Produces(MediaTypeNames.Application.Json)]
+    public async Task<IActionResult> GetAdminLinkStatus()
+    {
+        if (await RequireAdminAsync().ConfigureAwait(false) == null)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Administrator access required." });
+        }
+
+        return Ok(_adminLinkService.GetLinkStatus());
+    }
+
+    /// <summary>Links an existing Jellyfin account to a Discord user ID and syncs their permissions. Admin-only.</summary>
+    [HttpPost("Admin/Link")]
+    [Authorize]
+    [Produces(MediaTypeNames.Application.Json)]
+    public async Task<IActionResult> LinkUser([FromBody] LinkUserRequest request)
+    {
+        if (await RequireAdminAsync().ConfigureAwait(false) == null)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Administrator access required." });
+        }
+
+        if (request == null || request.JellyfinUserId == Guid.Empty || string.IsNullOrWhiteSpace(request.DiscordUserId))
+        {
+            return BadRequest(new { message = "JellyfinUserId and DiscordUserId are required." });
+        }
+
+        var result = await _adminLinkService.LinkUserAsync(request.JellyfinUserId, request.DiscordUserId).ConfigureAwait(false);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>Removes a Discord link from a Jellyfin account. Admin-only.</summary>
+    [HttpPost("Admin/Unlink")]
+    [Authorize]
+    [Produces(MediaTypeNames.Application.Json)]
+    public async Task<IActionResult> UnlinkUser([FromBody] UnlinkUserRequest request)
+    {
+        if (await RequireAdminAsync().ConfigureAwait(false) == null)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Administrator access required." });
+        }
+
+        if (request == null || request.JellyfinUserId == Guid.Empty)
+        {
+            return BadRequest(new { message = "JellyfinUserId is required." });
+        }
+
+        var result = _adminLinkService.UnlinkUserAsync(request.JellyfinUserId);
+        return result.Success ? Ok(result) : BadRequest(result);
     }
 
     /// <summary>
@@ -186,4 +270,21 @@ public class ExchangeRequest
 {
     /// <summary>Gets or sets the temporary exchange code.</summary>
     public string? Code { get; set; }
+}
+
+/// <summary>Request model for the admin link endpoint.</summary>
+public class LinkUserRequest
+{
+    /// <summary>Gets or sets the Jellyfin user ID to link.</summary>
+    public Guid JellyfinUserId { get; set; }
+
+    /// <summary>Gets or sets the Discord user ID (numeric snowflake).</summary>
+    public string? DiscordUserId { get; set; }
+}
+
+/// <summary>Request model for the admin unlink endpoint.</summary>
+public class UnlinkUserRequest
+{
+    /// <summary>Gets or sets the Jellyfin user ID to unlink.</summary>
+    public Guid JellyfinUserId { get; set; }
 }

@@ -20,6 +20,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<DiscordAuthSessionService>());
 
         serviceCollection.AddScoped<DiscordOAuthService>();
+        serviceCollection.AddScoped<DiscordAdminLinkService>();
         serviceCollection.AddHttpClient();
         serviceCollection.AddSingleton<IStartupFilter, ScriptInjectorStartup>();
     }

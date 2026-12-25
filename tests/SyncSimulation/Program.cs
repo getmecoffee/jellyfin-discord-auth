@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
@@ -12,7 +13,11 @@ using JellyfinDiscordAuth;
 using JellyfinDiscordAuth.Configuration;
 using JellyfinDiscordAuth.Services;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Cryptography;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Serialization;
 using Microsoft.Extensions.Logging;
@@ -140,6 +145,44 @@ var f6 = Folders(u6).Select(Guid.Parse).ToHashSet();
 Check(f6.SetEquals(new[] { Guid.Parse("4e985111-ed7f-570b-5952-04d82adb02f3") }), "role name 'Movies' grants Movies only");
 config.LibraryRoleMappings = savedMappings;
 
+// 7. Admin linking: status, validation, and unlink (no live Discord here, so
+//    the REST-dependent path is expected to fail gracefully).
+Console.WriteLine("Case 7: admin link status + validation");
+var botService = new DiscordBotService(NullLogger<DiscordBotService>.Instance, sync);
+var oauthService = new DiscordOAuthService(
+    userManager,
+    DispatchProxy.Create<ISessionManager, DefaultProxy>(),
+    DispatchProxy.Create<ICryptoProvider, DefaultProxy>(),
+    DispatchProxy.Create<IProviderManager, DefaultProxy>(),
+    DispatchProxy.Create<IServerConfigurationManager, DefaultProxy>(),
+    botService,
+    sync,
+    new DiscordAuthSessionService(NullLogger<DiscordAuthSessionService>.Instance),
+    DispatchProxy.Create<IHttpClientFactory, DefaultProxy>(),
+    NullLogger<DiscordOAuthService>.Instance);
+var adminLink = new DiscordAdminLinkService(userManager, oauthService, sync, NullLogger<DiscordAdminLinkService>.Instance);
+
+var status = adminLink.GetLinkStatus();
+Check(status.Count == 5, "link status lists all five simulated users");
+Check(status.First(s => s.UserId == u1.Id).LinkedDiscordId == "1001", "linked user shows Discord ID");
+Check(status.First(s => s.UserId == u4.Id).LinkedDiscordId == "1004", "disabled user still shows link");
+
+var badUser = await adminLink.LinkUserAsync(Guid.NewGuid(), "123456");
+Check(!badUser.Success, "link rejects unknown Jellyfin user");
+var badId = await adminLink.LinkUserAsync(u2.Id, "not-a-number");
+Check(!badId.Success, "link rejects non-numeric Discord ID");
+var dup = await adminLink.LinkUserAsync(u2.Id, "1001");
+Check(!dup.Success, "link rejects Discord ID already linked to another user");
+var notMember = await adminLink.LinkUserAsync(u2.Id, "987654321");
+Check(!notMember.Success, "link fails gracefully when Discord lookup unavailable");
+
+var unlinkedUser = await userStore.CreateUserAsync("neverlinked");
+var unlinkMissing = adminLink.UnlinkUserAsync(unlinkedUser.Id);
+Check(!unlinkMissing.Success, "unlink rejects account with no link");
+var unlink = adminLink.UnlinkUserAsync(u1.Id);
+Check(unlink.Success, "unlink removes the link");
+Check(!config.DiscordUserData.ContainsKey(u1.Id), "link removed from config data");
+
 Console.WriteLine();
 Console.WriteLine(failures.Count == 0
     ? "ALL SIMULATION CASES PASSED"
@@ -166,6 +209,7 @@ public sealed class FakeUserStore
 
     public User? GetUserById(Guid id) => ById.TryGetValue(id, out var u) ? u : null;
     public User? GetUserByName(string name) => ById.Values.FirstOrDefault(u => u.Username == name);
+    public IEnumerable<User> GetUsers() => ById.Values.ToList();
 }
 
 public class UserManagerProxy : DispatchProxy
@@ -181,6 +225,7 @@ public class UserManagerProxy : DispatchProxy
         {
             "GetUserById" => _store.GetUserById((Guid)args![0]!),
             "GetUserByName" => _store.GetUserByName((string)args![0]!),
+            "GetUsers" => _store.GetUsers(),
             "CreateUserAsync" => _store.CreateUserAsync((string)args![0]!),
             "UpdateUserAsync" => (_store.UpdateCalls++, Task.CompletedTask),
             _ => DefaultValue.Of(method.ReturnType),
