@@ -1,6 +1,6 @@
 {
   "category": "Authentication",
-  "changelog": "1.2.0.0: Account linking moved to its own plugin page (Discord Account Linking in the dashboard drawer); configuration page no longer embeds it. 1.1.1.0: Fix configuration page not loading on Jellyfin 12. 1.1.0.0: Add admin account-linking tool. 1.0.0.0: Initial release.",
+  "changelog": "1.3.0.0: Security fixes: remove name-based account adoption on Discord login; fail closed when permission sync fails or Server ID is unset; ConfigurationData now requires administrator. 1.2.0.0: Account linking moved to its own plugin page (Discord Account Linking in the dashboard drawer); configuration page no longer embeds it. 1.1.1.0: Fix configuration page not loading on Jellyfin 12. 1.1.0.0: Add admin account-linking tool. 1.0.0.0: Initial release.",
   "description": "Sign in to Jellyfin with Discord and synchronize library access from Discord server roles.",
   "guid": "359a7d2a-1c54-4e70-abbb-01bc73f098cf",
   "name": "Discord Authentication",
@@ -8,7 +8,7 @@
   "owner": "getmecoffee",
   "targetAbi": "12.0.0",
   "timestamp": "2026-12-25T00:00:00.0000000Z",
-  "version": "1.2.0.0",
+  "version": "1.3.0.0",
   "status": "Active",
   "autoUpdate": true,
   "imagePath": "",

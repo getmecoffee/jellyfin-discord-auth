@@ -173,7 +173,11 @@ public class DiscordOAuthService
         }
         else
         {
-            _logger.LogWarning("Server ID is not set in the plugin configuration, skipping role check.");
+            // Fail closed: without a configured server there is no
+            // membership or role check, so anyone with a Discord account
+            // could sign up with creation-default (all-library) permissions.
+            _logger.LogWarning("Server ID is not set in the plugin configuration; denying Discord login.");
+            return (false, "Discord authentication is not fully configured. Please contact an administrator.", true);
         }
 
         // Match or create the Jellyfin user, then persist the link BEFORE
@@ -188,10 +192,16 @@ public class DiscordOAuthService
         DiscordAuthPlugin.Instance?.SaveConfiguration();
 
         // Synchronize permissions from the roles collected above, using the
-        // resolved user object directly.
+        // resolved user object directly. Fail closed: if the sync does not
+        // persist, do not issue a session with stale or default permissions.
+        // The link stays saved so the next login retries the sync.
         if (discordRoles != null)
         {
-            await _syncService.ApplyDiscordRolesAsync(user, discordRoles).ConfigureAwait(false);
+            var synced = await _syncService.ApplyDiscordRolesAsync(user, discordRoles).ConfigureAwait(false);
+            if (!synced)
+            {
+                return (false, "Failed to synchronize your permissions. Please try logging in again.", true);
+            }
         }
 
         try
@@ -228,7 +238,7 @@ public class DiscordOAuthService
     /// <summary>Exchanges a temporary code for the real Jellyfin authentication data.</summary>
     public DiscordAuthSession? ExchangeCode(string code) => _sessionService.RetrieveAndRemoveSession(code);
 
-    private async Task<User?> ResolveOrCreateUserAsync(string displayName, DiscordUser userData)
+    internal async Task<User?> ResolveOrCreateUserAsync(string displayName, DiscordUser userData)
     {
         try
         {
@@ -245,15 +255,12 @@ public class DiscordOAuthService
                 return linked;
             }
 
-            // 2. Fall back to name lookup: display name first, then raw username.
-            var existing = _userManager.GetUserByName(displayName)
-                ?? _userManager.GetUserByName(userData.Username);
-            if (existing != null)
-            {
-                return existing;
-            }
-
-            // 3. Create a fresh account with a random, unusable password.
+            // 2. No link: create a fresh account. There is deliberately no
+            // name-based fallback here: display names are attacker-controlled,
+            // so matching by name would let anyone adopt an existing
+            // Jellyfin account (including an admin's) by choosing its name.
+            // Existing manual accounts are attached via the admin linking
+            // tool instead.
             _logger.LogInformation("SSO user {Username} does not exist, creating...", displayName);
             var created = await _userManager.CreateUserAsync(displayName).ConfigureAwait(false);
             created.AuthenticationProviderId = typeof(DiscordAuthenticationProvider).FullName!;

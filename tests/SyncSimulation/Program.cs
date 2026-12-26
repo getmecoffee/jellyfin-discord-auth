@@ -183,6 +183,47 @@ var unlink = adminLink.UnlinkUserAsync(u1.Id);
 Check(unlink.Success, "unlink removes the link");
 Check(!config.DiscordUserData.ContainsKey(u1.Id), "link removed from config data");
 
+// 8. Sync failure propagates as false so callers can fail closed.
+Console.WriteLine("Case 8: sync failure propagation");
+var syncUser = await userStore.CreateUserAsync("syncfail");
+userStore.FailNextUpdate = true;
+var syncFailed = await sync.ApplyDiscordRolesAsync(syncUser, new[] { new DiscordRoleInfo("1212576574704975912", "Family Fans") });
+Check(!syncFailed, "sync returns false when UpdateUserAsync throws");
+var syncOk = await sync.ApplyDiscordRolesAsync(syncUser, new[] { new DiscordRoleInfo("1212576574704975912", "Family Fans") });
+Check(syncOk, "sync returns true on success");
+
+// 9. No name-based adoption: a Discord login whose display name matches an
+// existing password-provider account must create a new account instead of
+// adopting the victim's, and a later login via the saved link returns the
+// same account (renamed as needed).
+Console.WriteLine("Case 9: no name-based account adoption");
+var oauthService2 = new DiscordOAuthService(
+    userManager,
+    DispatchProxy.Create<ISessionManager, DefaultProxy>(),
+    new TestCryptoProvider(),
+    DispatchProxy.Create<IProviderManager, DefaultProxy>(),
+    DispatchProxy.Create<IServerConfigurationManager, DefaultProxy>(),
+    botService,
+    sync,
+    new DiscordAuthSessionService(NullLogger<DiscordAuthSessionService>.Instance),
+    DispatchProxy.Create<IHttpClientFactory, DefaultProxy>(),
+    NullLogger<DiscordOAuthService>.Instance);
+var victim = await userStore.CreateUserAsync("jburns");
+victim.AuthenticationProviderId = "Jellyfin";
+var attackerData = new DiscordUser { Id = "9999", Username = "attacker", Global_name = "jburns" };
+var adopted = await oauthService2.ResolveOrCreateUserAsync("jburns", attackerData);
+Check(adopted != null && adopted.Id != victim.Id, "display-name match does not adopt existing password account");
+Check(adopted != null && adopted.AuthenticationProviderId == typeof(DiscordAuthenticationProvider).FullName,
+    "new account carries the Discord provider");
+if (adopted != null)
+{
+    config.DiscordUserData[adopted.Id] = attackerData;
+    var renamed = await oauthService2.ResolveOrCreateUserAsync("jburns-renamed",
+        new DiscordUser { Id = "9999", Username = "attacker", Global_name = "jburns-renamed" });
+    Check(renamed != null && renamed.Id == adopted.Id && renamed.Username == "jburns-renamed",
+        "linked login returns the same account, renamed");
+}
+
 Console.WriteLine();
 Console.WriteLine(failures.Count == 0
     ? "ALL SIMULATION CASES PASSED"
@@ -197,6 +238,7 @@ public sealed class FakeUserStore
 {
     public readonly Dictionary<Guid, User> ById = new();
     public int UpdateCalls;
+    public bool FailNextUpdate;
 
     public Task<User> CreateUserAsync(string name)
     {
@@ -221,13 +263,24 @@ public class UserManagerProxy : DispatchProxy
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         var name = method!.Name;
+        if (name == "UpdateUserAsync")
+        {
+            _store.UpdateCalls++;
+            if (_store.FailNextUpdate)
+            {
+                _store.FailNextUpdate = false;
+                throw new InvalidOperationException("simulated DB failure");
+            }
+
+            return Task.CompletedTask;
+        }
+
         return name switch
         {
             "GetUserById" => _store.GetUserById((Guid)args![0]!),
             "GetUserByName" => _store.GetUserByName((string)args![0]!),
             "GetUsers" => _store.GetUsers(),
             "CreateUserAsync" => _store.CreateUserAsync((string)args![0]!),
-            "UpdateUserAsync" => (_store.UpdateCalls++, Task.CompletedTask),
             _ => DefaultValue.Of(method.ReturnType),
         };
     }
@@ -247,6 +300,16 @@ public class LibraryManagerProxy : DispatchProxy
             _ => DefaultValue.Of(method.ReturnType),
         };
     }
+}
+
+/// <summary>Direct ICryptoProvider stub; DispatchProxy cannot intercept ReadOnlySpan members.</summary>
+public sealed class TestCryptoProvider : ICryptoProvider
+{
+    public string DefaultHashMethod => "test";
+    public PasswordHash CreatePasswordHash(ReadOnlySpan<char> password) => new PasswordHash("test", new byte[32]);
+    public bool Verify(PasswordHash hash, ReadOnlySpan<char> password) => false;
+    public byte[] GenerateSalt() => new byte[16];
+    public byte[] GenerateSalt(int length) => new byte[length];
 }
 
 /// <summary>Returns a temp-dir path for every string property.</summary>

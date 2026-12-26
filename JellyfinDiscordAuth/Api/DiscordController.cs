@@ -127,8 +127,13 @@ public class DiscordController : ControllerBase
     [HttpGet("ConfigurationData")]
     [Authorize]
     [Produces(MediaTypeNames.Application.Json)]
-    public IActionResult GetConfigurationData()
+    public async Task<IActionResult> GetConfigurationData()
     {
+        if (await RequireAdminAsync().ConfigureAwait(false) == null)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Administrator access required." });
+        }
+
         var libraries = _libraryManager.GetVirtualFolders()
             .Select(v => new
             {

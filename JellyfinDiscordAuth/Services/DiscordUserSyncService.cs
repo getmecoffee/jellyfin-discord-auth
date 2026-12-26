@@ -47,7 +47,8 @@ public class DiscordUserSyncService
     /// </summary>
     /// <param name="user">The Jellyfin user to update.</param>
     /// <param name="discordRoles">The Discord roles the user currently holds, excluding @everyone.</param>
-    public async Task ApplyDiscordRolesAsync(User user, IEnumerable<DiscordRoleInfo> discordRoles)
+    /// <returns>True when the update persisted; false when it failed, so callers can fail closed.</returns>
+    public async Task<bool> ApplyDiscordRolesAsync(User user, IEnumerable<DiscordRoleInfo> discordRoles)
     {
         try
         {
@@ -59,7 +60,7 @@ public class DiscordUserSyncService
                 user.SetPermission(PermissionKind.IsDisabled, true);
                 await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
                 _logger.LogInformation("User {Username} ({UserId}) disabled: no Discord roles.", user.Username, user.Id);
-                return;
+                return true;
             }
 
             var roleIds = roles.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
@@ -87,10 +88,12 @@ public class DiscordUserSyncService
 
             await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
             _logger.LogInformation("User {Username} ({UserId}) updated from Discord roles.", user.Username, user.Id);
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to apply Discord roles to Jellyfin user {UserId}.", user.Id);
+            return false;
         }
     }
 
@@ -181,7 +184,10 @@ public class DiscordUserSyncService
                     .Where(r => !r.IsEveryone)
                     .Select(r => new DiscordRoleInfo(r.Id.ToString(CultureInfo.InvariantCulture), r.Name))
                     .ToList();
-                await ApplyDiscordRolesAsync(jellyfinUser, roles).ConfigureAwait(false);
+                if (!await ApplyDiscordRolesAsync(jellyfinUser, roles).ConfigureAwait(false))
+                {
+                    _logger.LogError("Role sync failed for returning user {Username}; existing permissions kept.", user.Username);
+                }
             }
         }
         catch (Exception ex)

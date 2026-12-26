@@ -119,7 +119,13 @@ public class DiscordAdminLinkService
         var roles = await _oauthService.FetchMemberRolesForUserAsync(Config.ServerId?.Trim() ?? string.Empty, discordId).ConfigureAwait(false);
         if (roles != null)
         {
-            await _syncService.ApplyDiscordRolesAsync(user, roles).ConfigureAwait(false);
+            if (!await _syncService.ApplyDiscordRolesAsync(user, roles).ConfigureAwait(false))
+            {
+                // The link is saved, but the permission update did not persist.
+                // Report it so the admin knows the sync must be retried.
+                _logger.LogError("Linked {User} to Discord {DiscordId} but permission sync failed.", user.Username, discordId);
+                return new LinkResult(false, "Linked, but permission sync failed; permissions unchanged.", FindStatus(jellyfinUserId));
+            }
         }
         else
         {

@@ -154,19 +154,23 @@ public class DiscordBotService : IHostedService, IAsyncDisposable, IDisposable
 
     private Task OnUserLeft(SocketGuild guild, SocketUser user) => _syncService.HandleUserLeftAsync(user);
 
-    private Task OnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> cacheable, SocketGuildUser user)
+    private async Task OnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> cacheable, SocketGuildUser user)
     {
         var jellyfinUser = _syncService.ResolveUserByDiscordId(user.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (jellyfinUser == null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        return _syncService.ApplyDiscordRolesAsync(
+        var synced = await _syncService.ApplyDiscordRolesAsync(
             jellyfinUser,
             user.Roles.Where(r => !r.IsEveryone)
                 .Select(r => new DiscordRoleInfo(r.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), r.Name))
-                .ToList());
+                .ToList()).ConfigureAwait(false);
+        if (!synced)
+        {
+            _logger.LogError("Role sync failed for {Username} on member update; existing permissions kept.", user.Username);
+        }
     }
 
     private Task OnDiscordLog(LogMessage message)
