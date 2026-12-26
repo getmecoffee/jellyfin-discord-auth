@@ -61,17 +61,6 @@
                     </button>
                 </div>
             </form>
-
-            <div id="LinkingSection" style="margin-top: 2em;">
-                <h3>Account Linking (Admin)</h3>
-                <div class="fieldDescription">
-                    Link an existing Jellyfin account to a Discord user ID (right-click the Discord user,
-                    copy user ID). Linking immediately syncs the account's library access from that
-                    Discord user's roles. Unlinking removes the link but leaves permissions unchanged.
-                </div>
-                <div id="LinkStatusTable"></div>
-                <div id="LinkStatusMessage" class="fieldDescription"></div>
-            </div>
         </div>
 
     <script type="text/javascript">
@@ -156,45 +145,8 @@
             return mappings;
         }
 
-        function refreshLinkStatus() {
-            ApiClient.getJSON(ApiClient.getUrl('DiscordAuth/Admin/LinkStatus')).then(function (users) {
-                var html = ["<table class='paperList'>",
-                    "<thead><tr><th>Jellyfin user</th><th>Discord</th><th>Action</th></tr></thead><tbody>"];
-                users.forEach(function (user) {
-                    html.push("<tr data-user-id='" + escapeHtml(user.UserId) + "'>");
-                    html.push("<td>" + escapeHtml(user.Username) + (user.IsDisabled ? " (disabled)" : "") + "</td>");
-                    if (user.LinkedDiscordId) {
-                        html.push("<td>" + escapeHtml(user.LinkedGlobalName || user.LinkedDiscordUsername || user.LinkedDiscordId) +
-                            " <span class='fieldDescription'>(" + escapeHtml(user.LinkedDiscordId) + ")</span></td>");
-                        html.push("<td><button is='emby-button' type='button' class='unlinkButton'>Unlink</button></td>");
-                    } else {
-                        html.push("<td><span class='fieldDescription'>Not linked</span></td>");
-                        html.push("<td><input type='text' class='linkDiscordId' is='emby-input' placeholder='Discord user ID' style='width: 12em;' /> " +
-                            "<button is='emby-button' type='button' class='linkButton'>Link</button></td>");
-                    }
-                    html.push("</tr>");
-                });
-                html.push("</tbody></table>");
-                document.querySelector('#LinkStatusTable').innerHTML = html.join('');
-            }).catch(function () {
-                document.querySelector('#LinkStatusTable').innerHTML =
-                    "<div class='fieldDescription'>Could not load link status (admin access required).</div>";
-            });
-        }
-
-        function postJson(url, body) {
-            return ApiClient.ajax({
-                type: 'POST',
-                url: ApiClient.getUrl(url),
-                data: JSON.stringify(body),
-                contentType: 'application/json',
-                dataType: 'json'
-            });
-        }
-
         function loadConfigPage() {
             Dashboard.showLoadingMsg();
-            refreshLinkStatus();
             ApiClient.getPluginConfiguration(TemplateConfig.pluginUniqueId).then(function (config) {
                 document.querySelector('#ServerUrl').value = config.ServerUrl || '';
                 document.querySelector('#ClientId').value = config.ClientId || '';
@@ -226,35 +178,6 @@
         // the listener as a fallback for clients that still fire it.
         loadConfigPage();
         document.querySelector('#TemplateConfigPage').addEventListener('pageshow', loadConfigPage);
-
-        document.querySelector('#LinkStatusTable').addEventListener('click', function (e) {
-            var row = e.target.closest('tr[data-user-id]');
-            if (!row) {
-                return;
-            }
-
-            var userId = row.getAttribute('data-user-id');
-            var messageEl = document.querySelector('#LinkStatusMessage');
-            if (e.target.classList.contains('linkButton')) {
-                var discordId = row.querySelector('.linkDiscordId').value.trim();
-                if (!discordId) {
-                    messageEl.textContent = 'Enter a Discord user ID first.';
-                    return;
-                }
-
-                Dashboard.showLoadingMsg();
-                postJson('DiscordAuth/Admin/Link', { JellyfinUserId: userId, DiscordUserId: discordId })
-                    .then(function () { messageEl.textContent = 'Linked.'; refreshLinkStatus(); })
-                    .catch(function (err) { messageEl.textContent = 'Link failed: ' + (err.statusText || 'server error'); })
-                    .finally(function () { Dashboard.hideLoadingMsg(); });
-            } else if (e.target.classList.contains('unlinkButton')) {
-                Dashboard.showLoadingMsg();
-                postJson('DiscordAuth/Admin/Unlink', { JellyfinUserId: userId })
-                    .then(function () { messageEl.textContent = 'Unlinked.'; refreshLinkStatus(); })
-                    .catch(function (err) { messageEl.textContent = 'Unlink failed: ' + (err.statusText || 'server error'); })
-                    .finally(function () { Dashboard.hideLoadingMsg(); });
-            }
-        });
 
         document.querySelector('#TemplateConfigForm').addEventListener('submit', function (e) {
             Dashboard.showLoadingMsg();

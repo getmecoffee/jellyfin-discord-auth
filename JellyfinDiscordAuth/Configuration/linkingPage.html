@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>Discord Account Linking</title>
+    <style>
+        .linkTable { width: 100%; border-collapse: collapse; margin-top: 1em; }
+        .linkTable th, .linkTable td { text-align: left; padding: 0.6em 0.8em; border-bottom: 1px solid rgba(255,255,255,0.12); vertical-align: middle; }
+        .linkTable th { font-weight: 600; opacity: 0.85; }
+        .linkBadge { font-size: 0.8em; padding: 0.15em 0.6em; border-radius: 1em; margin-left: 0.5em; }
+        .linkBadge.ok { background: rgba(46,160,67,0.35); }
+        .linkBadge.none { background: rgba(255,255,255,0.15); }
+        .linkBadge.disabled { background: rgba(200,60,60,0.4); }
+        .linkIdInput { width: 13em; }
+    </style>
+</head>
+<body>
+    <div id="DiscordLinkingPage" data-role="page" class="page type-interior pluginConfigurationPage" data-back-button="false">
+        <div class="content-primary">
+            <h2>Discord Account Linking</h2>
+            <div class="fieldDescription">
+                Link an existing Jellyfin account to a Discord user (right-click the Discord user and
+                copy their user ID). Linking immediately syncs the account's library access from that
+                Discord user's roles. Unlinking removes the link but leaves permissions unchanged.
+            </div>
+            <div id="LinkStatusMessage" class="fieldDescription"></div>
+            <div id="LinkStatusTable"></div>
+        </div>
+
+        <script type="text/javascript">
+            function escapeHtml(value) {
+                return String(value)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            }
+
+            function refreshLinkStatus() {
+                ApiClient.getJSON(ApiClient.getUrl('DiscordAuth/Admin/LinkStatus')).then(function (users) {
+                    var html = ["<table class='linkTable'>",
+                        "<thead><tr><th>Jellyfin user</th><th>Discord</th><th>Action</th></tr></thead><tbody>"];
+                    users.forEach(function (user) {
+                        html.push("<tr data-user-id='" + escapeHtml(user.UserId) + "'>");
+                        html.push("<td>" + escapeHtml(user.Username) +
+                            (user.IsDisabled ? "<span class='linkBadge disabled'>disabled</span>" : "") +
+                            (user.LinkedDiscordId ? "<span class='linkBadge ok'>linked</span>" : "<span class='linkBadge none'>not linked</span>") +
+                            "</td>");
+                        if (user.LinkedDiscordId) {
+                            html.push("<td>" + escapeHtml(user.LinkedGlobalName || user.LinkedDiscordUsername || user.LinkedDiscordId) +
+                                " <span class='fieldDescription'>(" + escapeHtml(user.LinkedDiscordId) + ")</span></td>");
+                            html.push("<td><button is='emby-button' type='button' class='unlinkButton'>Unlink</button></td>");
+                        } else {
+                            html.push("<td></td>");
+                            html.push("<td><input type='text' class='linkDiscordId linkIdInput' is='emby-input' placeholder='Discord user ID' /> " +
+                                "<button is='emby-button' type='button' class='linkButton'>Link</button></td>");
+                        }
+                        html.push("</tr>");
+                    });
+                    html.push("</tbody></table>");
+                    document.querySelector('#LinkStatusTable').innerHTML = html.join('');
+                }).catch(function () {
+                    document.querySelector('#LinkStatusTable').innerHTML =
+                        "<div class='fieldDescription'>Could not load link status (admin access required).</div>";
+                });
+            }
+
+            function postJson(url, body) {
+                return ApiClient.ajax({
+                    type: 'POST',
+                    url: ApiClient.getUrl(url),
+                    data: JSON.stringify(body),
+                    contentType: 'application/json',
+                    dataType: 'json'
+                });
+            }
+
+            document.querySelector('#LinkStatusTable').addEventListener('click', function (e) {
+                var row = e.target.closest('tr[data-user-id]');
+                if (!row) {
+                    return;
+                }
+
+                var userId = row.getAttribute('data-user-id');
+                var messageEl = document.querySelector('#LinkStatusMessage');
+                if (e.target.classList.contains('linkButton')) {
+                    var discordId = row.querySelector('.linkDiscordId').value.trim();
+                    if (!discordId) {
+                        messageEl.textContent = 'Enter a Discord user ID first.';
+                        return;
+                    }
+
+                    Dashboard.showLoadingMsg();
+                    postJson('DiscordAuth/Admin/Link', { JellyfinUserId: userId, DiscordUserId: discordId })
+                        .then(function () { messageEl.textContent = 'Linked.'; refreshLinkStatus(); })
+                        .catch(function (err) { messageEl.textContent = 'Link failed: ' + (err.statusText || 'server error'); })
+                        .finally(function () { Dashboard.hideLoadingMsg(); });
+                } else if (e.target.classList.contains('unlinkButton')) {
+                    Dashboard.showLoadingMsg();
+                    postJson('DiscordAuth/Admin/Unlink', { JellyfinUserId: userId })
+                        .then(function () { messageEl.textContent = 'Unlinked.'; refreshLinkStatus(); })
+                        .catch(function (err) { messageEl.textContent = 'Unlink failed: ' + (err.statusText || 'server error'); })
+                        .finally(function () { Dashboard.hideLoadingMsg(); });
+                }
+            });
+
+            // Jellyfin 12 does not dispatch 'pageshow' for plugin pages, and
+            // restores cached views without re-running scripts, so load now
+            // and keep pageshow as a fallback.
+            refreshLinkStatus();
+            document.querySelector('#DiscordLinkingPage').addEventListener('pageshow', refreshLinkStatus);
+        </script>
+    </div>
+</body>
+</html>

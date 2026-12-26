@@ -49,7 +49,18 @@ public class DiscordAuthPlugin : BasePlugin<PluginConfiguration>, IHasWebPages
             new PluginPageInfo
             {
                 Name = Name,
+                DisplayName = Name,
+                EnableInMainMenu = true,
+                MenuIcon = "settings",
                 EmbeddedResourcePath = $"{GetType().Namespace}.Configuration.configPage.html",
+            },
+            new PluginPageInfo
+            {
+                Name = "Discord Authentication - Account Linking",
+                DisplayName = "Discord Account Linking",
+                EnableInMainMenu = true,
+                MenuIcon = "link",
+                EmbeddedResourcePath = $"{GetType().Namespace}.Configuration.linkingPage.html",
             },
         ];
     }
