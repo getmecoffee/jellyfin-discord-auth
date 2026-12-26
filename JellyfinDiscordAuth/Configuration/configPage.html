@@ -73,7 +73,6 @@
                 <div id="LinkStatusMessage" class="fieldDescription"></div>
             </div>
         </div>
-    </div>
 
     <script type="text/javascript">
         var TemplateConfig = {
@@ -193,7 +192,7 @@
             });
         }
 
-        document.querySelector('#TemplateConfigPage').addEventListener('pageshow', function () {
+        function loadConfigPage() {
             Dashboard.showLoadingMsg();
             refreshLinkStatus();
             ApiClient.getPluginConfiguration(TemplateConfig.pluginUniqueId).then(function (config) {
@@ -220,7 +219,13 @@
                         Dashboard.hideLoadingMsg();
                     });
             });
-        });
+        }
+
+        // Jellyfin 12's web client does not dispatch 'pageshow' for plugin
+        // pages, so load immediately (the script runs after the DOM) and keep
+        // the listener as a fallback for clients that still fire it.
+        loadConfigPage();
+        document.querySelector('#TemplateConfigPage').addEventListener('pageshow', loadConfigPage);
 
         document.querySelector('#LinkStatusTable').addEventListener('click', function (e) {
             var row = e.target.closest('tr[data-user-id]');
@@ -269,5 +274,6 @@
             return false;
         });
     </script>
+    </div>
 </body>
 </html>
