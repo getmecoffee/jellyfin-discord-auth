@@ -68,6 +68,25 @@ public class DiscordOAuthService
         DiscordAuthPlugin.Instance?.Configuration
         ?? throw new InvalidOperationException("Plugin configuration is not available.");
 
+    private HttpClient CreateBotClient()
+    {
+        var client = _httpClientFactory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bot", Config.BotToken?.Trim() ?? string.Empty);
+        return client;
+    }
+
+    private static bool TryParseDiscordIds(
+        string serverId,
+        string discordUserId,
+        out ulong parsedServerId,
+        out ulong parsedUserId)
+    {
+        parsedUserId = 0;
+        return ulong.TryParse(serverId, NumberStyles.None, CultureInfo.InvariantCulture, out parsedServerId)
+            && ulong.TryParse(discordUserId, NumberStyles.None, CultureInfo.InvariantCulture, out parsedUserId);
+    }
+
     /// <summary>
     /// Builds the Discord authorize URL and stores a CSRF state cookie.
     /// </summary>
@@ -152,32 +171,35 @@ public class DiscordOAuthService
         // Verify server membership and collect the user's roles. REST is used
         // first so login sync works even when the gateway bot is disconnected;
         // the socket client is consulted as a fallback.
-        List<DiscordRoleInfo>? discordRoles = null;
-        if (!string.IsNullOrWhiteSpace(Config.ServerId?.Trim()))
-        {
-            discordRoles = await FetchMemberRolesAsync(httpClient, Config.ServerId.Trim(), userData.Id).ConfigureAwait(false);
-            if (discordRoles == null)
-            {
-                discordRoles = await FetchMemberRolesFromSocketAsync(Config.ServerId.Trim(), userData.Id).ConfigureAwait(false);
-            }
-
-            if (discordRoles == null)
-            {
-                return (false, "You must be a member of the server to access Jellyfin.", true);
-            }
-
-            if (discordRoles.Count == 0)
-            {
-                return (false, "You must have a role other than @everyone to access Jellyfin.", true);
-            }
-        }
-        else
+        var serverId = Config.ServerId?.Trim();
+        if (string.IsNullOrWhiteSpace(serverId))
         {
             // Fail closed: without a configured server there is no
             // membership or role check, so anyone with a Discord account
             // could sign up with creation-default (all-library) permissions.
             _logger.LogWarning("Server ID is not set in the plugin configuration; denying Discord login.");
             return (false, "Discord authentication is not fully configured. Please contact an administrator.", true);
+        }
+
+        List<DiscordRoleInfo>? discordRoles;
+        using (var botClient = CreateBotClient())
+        {
+            discordRoles = await FetchMemberRolesAsync(botClient, serverId, userData.Id).ConfigureAwait(false);
+        }
+
+        if (discordRoles == null)
+        {
+            discordRoles = await FetchMemberRolesFromSocketAsync(serverId, userData.Id).ConfigureAwait(false);
+        }
+
+        if (discordRoles == null)
+        {
+            return (false, "You must be a member of the server to access Jellyfin.", true);
+        }
+
+        if (discordRoles.Count == 0)
+        {
+            return (false, "You must have a role other than @everyone to access Jellyfin.", true);
         }
 
         // Match or create the Jellyfin user, then persist the link BEFORE
@@ -195,13 +217,10 @@ public class DiscordOAuthService
         // resolved user object directly. Fail closed: if the sync does not
         // persist, do not issue a session with stale or default permissions.
         // The link stays saved so the next login retries the sync.
-        if (discordRoles != null)
+        var synced = await _syncService.ApplyDiscordRolesAsync(user, discordRoles).ConfigureAwait(false);
+        if (!synced)
         {
-            var synced = await _syncService.ApplyDiscordRolesAsync(user, discordRoles).ConfigureAwait(false);
-            if (!synced)
-            {
-                return (false, "Failed to synchronize your permissions. Please try logging in again.", true);
-            }
+            return (false, "Failed to synchronize your permissions. Please try logging in again.", true);
         }
 
         try
@@ -285,15 +304,12 @@ public class DiscordOAuthService
         try
         {
             var serverId = Config.ServerId?.Trim() ?? string.Empty;
-            if (!ulong.TryParse(serverId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedServerId)
-                || !ulong.TryParse(discordUserId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedUserId))
+            if (!TryParseDiscordIds(serverId, discordUserId, out var parsedServerId, out var parsedUserId))
             {
                 return null;
             }
 
-            var botClient = _httpClientFactory.CreateClient();
-            botClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bot", Config.BotToken?.Trim() ?? string.Empty);
-
+            using var botClient = CreateBotClient();
             var response = await botClient.GetAsync($"https://discord.com/api/v10/guilds/{parsedServerId}/members/{parsedUserId}").ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -317,27 +333,29 @@ public class DiscordOAuthService
         }
     }
 
-    /// <summary>Fetches a guild member's roles via the Discord REST API, creating the HTTP client internally.</summary>
-    public Task<List<DiscordRoleInfo>?> FetchMemberRolesForUserAsync(string serverId, string discordUserId) =>
-        FetchMemberRolesAsync(_httpClientFactory.CreateClient(), serverId, discordUserId);
+    /// <summary>Fetches a guild member's roles via the Discord REST API using a bot-authenticated client.</summary>
+    public async Task<List<DiscordRoleInfo>?> FetchMemberRolesForUserAsync(string serverId, string discordUserId)
+    {
+        using var botClient = CreateBotClient();
+        return await FetchMemberRolesAsync(botClient, serverId, discordUserId).ConfigureAwait(false);
+    }
 
     /// <summary>Fetches a guild member's roles via the Discord REST API (bot token).</summary>
     public async Task<List<DiscordRoleInfo>?> FetchMemberRolesAsync(HttpClient httpClient, string serverId, string discordUserId)
     {
         try
         {
-            if (!ulong.TryParse(serverId, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedServerId)
-                || !ulong.TryParse(discordUserId, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedUserId))
+            if (!TryParseDiscordIds(serverId, discordUserId, out var parsedServerId, out var parsedUserId))
             {
                 return null;
             }
 
             // Bot token authenticates the guild member lookup; the user's own
             // access token cannot read guild members.
-            var botClient = _httpClientFactory.CreateClient();
-            botClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bot", Config.BotToken?.Trim() ?? string.Empty);
+            httpClient.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bot", Config.BotToken?.Trim() ?? string.Empty);
 
-            var response = await botClient.GetAsync($"https://discord.com/api/v10/guilds/{parsedServerId}/members/{parsedUserId}").ConfigureAwait(false);
+            var response = await httpClient.GetAsync($"https://discord.com/api/v10/guilds/{parsedServerId}/members/{parsedUserId}").ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("Discord member lookup for {DiscordId} returned {Status}.", discordUserId, response.StatusCode);
@@ -358,7 +376,7 @@ public class DiscordOAuthService
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .Select(id => id!)
                 .ToList();
-            return await ResolveRoleNamesAsync(botClient, parsedServerId, roleIds).ConfigureAwait(false);
+            return await ResolveRoleNamesAsync(httpClient, parsedServerId, roleIds).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -399,8 +417,7 @@ public class DiscordOAuthService
 
     private Task<List<DiscordRoleInfo>?> FetchMemberRolesFromSocketAsync(string serverId, string discordUserId)
     {
-        if (!ulong.TryParse(serverId, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedServerId)
-            || !ulong.TryParse(discordUserId, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedUserId))
+        if (!TryParseDiscordIds(serverId, discordUserId, out var parsedServerId, out var parsedUserId))
         {
             return Task.FromResult<List<DiscordRoleInfo>?>(null);
         }
@@ -412,10 +429,7 @@ public class DiscordOAuthService
             return Task.FromResult<List<DiscordRoleInfo>?>(null);
         }
 
-        return Task.FromResult<List<DiscordRoleInfo>?>(member.Roles
-            .Where(r => !r.IsEveryone)
-            .Select(r => new DiscordRoleInfo(r.Id.ToString(CultureInfo.InvariantCulture), r.Name))
-            .ToList());
+        return Task.FromResult<List<DiscordRoleInfo>?>(DiscordRoleInfo.FromSocketGuildUser(member));
     }
 
     private string GetBaseUrl(HttpRequest request)

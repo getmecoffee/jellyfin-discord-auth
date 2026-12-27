@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Discord;
@@ -156,7 +156,7 @@ public class DiscordBotService : IHostedService, IAsyncDisposable, IDisposable
 
     private async Task OnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> cacheable, SocketGuildUser user)
     {
-        var jellyfinUser = _syncService.ResolveUserByDiscordId(user.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var jellyfinUser = _syncService.ResolveUserByDiscordId(user.Id.ToString(CultureInfo.InvariantCulture));
         if (jellyfinUser == null)
         {
             return;
@@ -164,9 +164,7 @@ public class DiscordBotService : IHostedService, IAsyncDisposable, IDisposable
 
         var synced = await _syncService.ApplyDiscordRolesAsync(
             jellyfinUser,
-            user.Roles.Where(r => !r.IsEveryone)
-                .Select(r => new DiscordRoleInfo(r.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), r.Name))
-                .ToList()).ConfigureAwait(false);
+            DiscordRoleInfo.FromSocketGuildUser(user)).ConfigureAwait(false);
         if (!synced)
         {
             _logger.LogError("Role sync failed for {Username} on member update; existing permissions kept.", user.Username);
@@ -195,13 +193,18 @@ public class DiscordBotService : IHostedService, IAsyncDisposable, IDisposable
         return Task.CompletedTask;
     }
 
-    /// <inheritdoc />
-    public void Dispose()
+    private void UnsubscribeFromConfiguration()
     {
         if (DiscordAuthPlugin.Instance != null)
         {
             DiscordAuthPlugin.Instance.ConfigurationChanged -= OnConfigurationChanged;
         }
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        UnsubscribeFromConfiguration();
 
         if (Client != null)
         {
@@ -226,11 +229,7 @@ public class DiscordBotService : IHostedService, IAsyncDisposable, IDisposable
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        if (DiscordAuthPlugin.Instance != null)
-        {
-            DiscordAuthPlugin.Instance.ConfigurationChanged -= OnConfigurationChanged;
-        }
-
+        UnsubscribeFromConfiguration();
         await StopDiscordBotAsync().ConfigureAwait(false);
     }
 }

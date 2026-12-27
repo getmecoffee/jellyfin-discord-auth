@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using JellyfinDiscordAuth.Configuration;
 using MediaBrowser.Controller.Library;
@@ -59,22 +60,8 @@ public class DiscordAdminLinkService
         return _userManager.GetUsers()
             .OrderBy(u => u.Username, StringComparer.OrdinalIgnoreCase)
             .Select(u => data != null && data.TryGetValue(u.Id, out var linked)
-                ? new UserLinkStatus(
-                    u.Id,
-                    u.Username,
-                    u.HasPermission(PermissionKind.IsAdministrator),
-                    u.HasPermission(PermissionKind.IsDisabled),
-                    linked.Id,
-                    linked.Username,
-                    linked.Global_name)
-                : new UserLinkStatus(
-                    u.Id,
-                    u.Username,
-                    u.HasPermission(PermissionKind.IsAdministrator),
-                    u.HasPermission(PermissionKind.IsDisabled),
-                    null,
-                    null,
-                    null))
+                ? CreateStatus(u, linked)
+                : CreateStatus(u, null))
             .ToList();
     }
 
@@ -154,6 +141,16 @@ public class DiscordAdminLinkService
         _logger.LogInformation("Admin unlinked Jellyfin user {User}.", user.Username);
         return new LinkResult(true, "Unlinked. Permissions were left unchanged.", FindStatus(jellyfinUserId));
     }
+
+    private static UserLinkStatus CreateStatus(User user, DiscordUser? linked) =>
+        new(
+            user.Id,
+            user.Username,
+            user.HasPermission(PermissionKind.IsAdministrator),
+            user.HasPermission(PermissionKind.IsDisabled),
+            linked?.Id,
+            linked?.Username,
+            linked?.Global_name);
 
     private UserLinkStatus? FindStatus(Guid userId) =>
         GetLinkStatus().FirstOrDefault(s => s.UserId == userId);

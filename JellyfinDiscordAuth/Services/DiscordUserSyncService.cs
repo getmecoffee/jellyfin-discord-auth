@@ -14,7 +14,15 @@ using Microsoft.Extensions.Logging;
 namespace JellyfinDiscordAuth.Services;
 
 /// <summary>A Discord role as seen by the sync service: ID plus display name.</summary>
-public readonly record struct DiscordRoleInfo(string Id, string Name);
+public readonly record struct DiscordRoleInfo(string Id, string Name)
+{
+    /// <summary>Projects the roles of a socket guild member, excluding @everyone.</summary>
+    public static List<DiscordRoleInfo> FromSocketGuildUser(SocketGuildUser user) =>
+        user.Roles
+            .Where(r => !r.IsEveryone)
+            .Select(r => new DiscordRoleInfo(r.Id.ToString(CultureInfo.InvariantCulture), r.Name))
+            .ToList();
+}
 
 /// <summary>
 /// Synchronizes Discord server roles into Jellyfin user permissions and
@@ -180,10 +188,7 @@ public class DiscordUserSyncService
             var jellyfinUser = ResolveUserByDiscordId(user.Id.ToString(CultureInfo.InvariantCulture));
             if (jellyfinUser != null)
             {
-                var roles = user.Roles
-                    .Where(r => !r.IsEveryone)
-                    .Select(r => new DiscordRoleInfo(r.Id.ToString(CultureInfo.InvariantCulture), r.Name))
-                    .ToList();
+                var roles = DiscordRoleInfo.FromSocketGuildUser(user);
                 if (!await ApplyDiscordRolesAsync(jellyfinUser, roles).ConfigureAwait(false))
                 {
                     _logger.LogError("Role sync failed for returning user {Username}; existing permissions kept.", user.Username);
