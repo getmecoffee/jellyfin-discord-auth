@@ -21,6 +21,19 @@ upgrades in place and keeps its configuration. It is not a fork.
   against library names.
 - Users who leave the server are disabled; returning users are re-synced.
 - The bot status mirrors the currently running Jellyfin task.
+- Admins can link or unlink a Jellyfin account to a Discord user from the
+  **Discord Account Linking** page; linking re-syncs that user's permissions.
+
+## Security notes
+
+- Login matches only by the saved Discord → Jellyfin link. There is no
+  name-based fallback: display names are attacker-controlled, so matching on
+  them would let anyone adopt an existing account.
+- If permission sync fails during login, no session is issued. A blank
+  Server ID also denies login rather than skipping verification.
+- New accounts get a random, unusable password and reject password sign-in.
+- Admin endpoints (linking, configuration data) require administrator
+  permission, not just an authenticated session.
 
 ## Fixes over the predecessor
 
@@ -32,16 +45,20 @@ upgrades in place and keeps its configuration. It is not a fork.
 - `EnableAllFolders` is always set explicitly (no longer left at the
   creation-time default when no admin role is configured).
 - Configuration data endpoint requires admin authentication.
-- Real assembly version (1.0.0.0) matching the package version, so the UI reports the correct version.
+- Real assembly version matching the package version, so the UI reports the
+  correct version.
 
 ## Build
 
 ```sh
-dotnet build -c Release
+./build-plugin.sh   # builds and produces dist/ (gitignored)
 ```
 
-The plugin zip is produced from `bin/Release/net10.0/` together with
-`meta.json` (see `build-plugin.sh`).
+## Tests
+
+```sh
+dotnet run -c Release --project tests/SyncSimulation
+```
 
 ## License
 

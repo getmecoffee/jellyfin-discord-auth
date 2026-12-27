@@ -50,19 +50,19 @@ var plugin = new DiscordAuthPlugin(
 
 var config = new PluginConfiguration
 {
-    ServerUrl = "https://jellyfin.coffeepot.cc",
-    ClientId = "1585791353877434493",
-    ServerId = "1212187910141644870",
-    AdminRoleId = "1212250004681658380",
+    ServerUrl = "https://jellyfin.example.com",
+    ClientId = "111111111111111111",
+    ServerId = "222222222222222222",
+    AdminRoleId = "333333333333333333",
     LibraryRoleMappings = new List<LibraryRoleMapping>
     {
         // Live production mappings (all UseDefaultAssign=false).
-        new() { LibraryId = "4e985111ed7f570b595204d82adb02f3", RoleId = "1212250004681658380" },
-        new() { LibraryId = "9d7ad6afe9afa2dab1a2f6e00ad28fa6", RoleId = "1212250004681658380" },
-        new() { LibraryId = "ee75511ae395034b1e7e657707b15125", RoleId = "1212250004681658380" },
-        new() { LibraryId = "f137a2dd21bbc1b99aa5c0f6bf02a805", RoleId = "1212576574704975912" },
-        new() { LibraryId = "7e64e319657a9516ec78490da03edccb", RoleId = "1507775710628937971" },
-        new() { LibraryId = "a656b907eb3a73532e40e44b968d0225", RoleId = "1212576574704975912" },
+        new() { LibraryId = "11111111-1111-1111-1111-111111111101", RoleId = "333333333333333333" },
+        new() { LibraryId = "11111111-1111-1111-1111-111111111102", RoleId = "333333333333333333" },
+        new() { LibraryId = "11111111-1111-1111-1111-111111111103", RoleId = "333333333333333333" },
+        new() { LibraryId = "11111111-1111-1111-1111-111111111104", RoleId = "444444444444444444" },
+        new() { LibraryId = "11111111-1111-1111-1111-111111111106", RoleId = "555555555555555555" },
+        new() { LibraryId = "11111111-1111-1111-1111-111111111105", RoleId = "444444444444444444" },
     },
     DiscordUserData = new SerializableDictionary<Guid, DiscordUser>(),
 };
@@ -75,12 +75,12 @@ UserManagerProxy.Bind(userManager, userStore);
 
 var libraries = new List<VirtualFolderInfo>
 {
-    new() { Name = "Movies", ItemId = "4e985111ed7f570b595204d82adb02f3" },
-    new() { Name = "TV", ItemId = "9d7ad6afe9afa2dab1a2f6e00ad28fa6" },
-    new() { Name = "Anime", ItemId = "ee75511ae395034b1e7e657707b15125" },
-    new() { Name = "Family", ItemId = "f137a2dd21bbc1b99aa5c0f6bf02a805" },
-    new() { Name = "Classics", ItemId = "7e64e319657a9516ec78490da03edccb" },
-    new() { Name = "Kids", ItemId = "a656b907eb3a73532e40e44b968d0225" },
+    new() { Name = "Movies", ItemId = "11111111-1111-1111-1111-111111111101" },
+    new() { Name = "TV", ItemId = "11111111-1111-1111-1111-111111111102" },
+    new() { Name = "Anime", ItemId = "11111111-1111-1111-1111-111111111103" },
+    new() { Name = "Family", ItemId = "11111111-1111-1111-1111-111111111104" },
+    new() { Name = "Classics", ItemId = "11111111-1111-1111-1111-111111111106" },
+    new() { Name = "Kids", ItemId = "11111111-1111-1111-1111-111111111105" },
 };
 var libraryManager = DispatchProxy.Create<ILibraryManager, LibraryManagerProxy>();
 LibraryManagerProxy.Bind(libraryManager, libraries);
@@ -98,20 +98,20 @@ async Task<User> NewSignup(string jellyfinName, string discordId, params Discord
 
 // 1. Non-admin mapped role (Captain Cobvious case): exactly the two mapped libraries.
 Console.WriteLine("Case 1: new signup, mapped non-admin role");
-var u1 = await NewSignup("captain", "1001", new DiscordRoleInfo("1212576574704975912", "Family Fans"));
+var u1 = await NewSignup("captain", "1001", new DiscordRoleInfo("444444444444444444", "Family Fans"));
 Check(Perm(u1, PermissionKind.EnableAllFolders) == false, "EnableAllFolders=false (not creation default)");
 Check(Perm(u1, PermissionKind.IsAdministrator) == false, "not admin");
 Check(Perm(u1, PermissionKind.IsDisabled) == false, "not disabled");
 var f1 = Folders(u1).Select(Guid.Parse).ToHashSet();
 Check(f1.SetEquals(new[]
 {
-    Guid.Parse("f137a2dd-21bb-c1b9-9aa5-c0f6bf02a805"),
-    Guid.Parse("a656b907-eb3a-7353-2e40-e44b968d0225"),
+    Guid.Parse("11111111-1111-1111-1111-111111111104"),
+    Guid.Parse("11111111-1111-1111-1111-111111111105"),
 }), "EnabledFolders = exactly the two libraries mapped to the role");
 
 // 2. Admin role: all libraries, admin.
 Console.WriteLine("Case 2: new signup, admin role");
-var u2 = await NewSignup("adminfan", "1002", new DiscordRoleInfo("1212250004681658380", "Admin"));
+var u2 = await NewSignup("adminfan", "1002", new DiscordRoleInfo("333333333333333333", "Admin"));
 Check(Perm(u2, PermissionKind.IsAdministrator) == true, "admin");
 Check(Perm(u2, PermissionKind.EnableAllFolders) == true, "EnableAllFolders=true");
 Check(Folders(u2).Length == 0, "EnabledFolders empty (all access)");
@@ -142,7 +142,7 @@ var savedMappings = config.LibraryRoleMappings;
 config.LibraryRoleMappings = new List<LibraryRoleMapping>();
 var u6 = await NewSignup("namematch", "1006", new DiscordRoleInfo("4242", "Movies"));
 var f6 = Folders(u6).Select(Guid.Parse).ToHashSet();
-Check(f6.SetEquals(new[] { Guid.Parse("4e985111-ed7f-570b-5952-04d82adb02f3") }), "role name 'Movies' grants Movies only");
+Check(f6.SetEquals(new[] { Guid.Parse("11111111-1111-1111-1111-111111111101") }), "role name 'Movies' grants Movies only");
 config.LibraryRoleMappings = savedMappings;
 
 // 7. Admin linking: status, validation, and unlink (no live Discord here, so
@@ -187,9 +187,9 @@ Check(!config.DiscordUserData.ContainsKey(u1.Id), "link removed from config data
 Console.WriteLine("Case 8: sync failure propagation");
 var syncUser = await userStore.CreateUserAsync("syncfail");
 userStore.FailNextUpdate = true;
-var syncFailed = await sync.ApplyDiscordRolesAsync(syncUser, new[] { new DiscordRoleInfo("1212576574704975912", "Family Fans") });
+var syncFailed = await sync.ApplyDiscordRolesAsync(syncUser, new[] { new DiscordRoleInfo("444444444444444444", "Family Fans") });
 Check(!syncFailed, "sync returns false when UpdateUserAsync throws");
-var syncOk = await sync.ApplyDiscordRolesAsync(syncUser, new[] { new DiscordRoleInfo("1212576574704975912", "Family Fans") });
+var syncOk = await sync.ApplyDiscordRolesAsync(syncUser, new[] { new DiscordRoleInfo("444444444444444444", "Family Fans") });
 Check(syncOk, "sync returns true on success");
 
 // 9. No name-based adoption: a Discord login whose display name matches an
@@ -208,19 +208,19 @@ var oauthService2 = new DiscordOAuthService(
     new DiscordAuthSessionService(NullLogger<DiscordAuthSessionService>.Instance),
     DispatchProxy.Create<IHttpClientFactory, DefaultProxy>(),
     NullLogger<DiscordOAuthService>.Instance);
-var victim = await userStore.CreateUserAsync("jburns");
+var victim = await userStore.CreateUserAsync("alice");
 victim.AuthenticationProviderId = "Jellyfin";
-var attackerData = new DiscordUser { Id = "9999", Username = "attacker", Global_name = "jburns" };
-var adopted = await oauthService2.ResolveOrCreateUserAsync("jburns", attackerData);
+var attackerData = new DiscordUser { Id = "9999", Username = "attacker", Global_name = "alice" };
+var adopted = await oauthService2.ResolveOrCreateUserAsync("alice", attackerData);
 Check(adopted != null && adopted.Id != victim.Id, "display-name match does not adopt existing password account");
 Check(adopted != null && adopted.AuthenticationProviderId == typeof(DiscordAuthenticationProvider).FullName,
     "new account carries the Discord provider");
 if (adopted != null)
 {
     config.DiscordUserData[adopted.Id] = attackerData;
-    var renamed = await oauthService2.ResolveOrCreateUserAsync("jburns-renamed",
-        new DiscordUser { Id = "9999", Username = "attacker", Global_name = "jburns-renamed" });
-    Check(renamed != null && renamed.Id == adopted.Id && renamed.Username == "jburns-renamed",
+    var renamed = await oauthService2.ResolveOrCreateUserAsync("alice-renamed",
+        new DiscordUser { Id = "9999", Username = "attacker", Global_name = "alice-renamed" });
+    Check(renamed != null && renamed.Id == adopted.Id && renamed.Username == "alice-renamed",
         "linked login returns the same account, renamed");
 }
 
