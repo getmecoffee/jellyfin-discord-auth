@@ -30,6 +30,13 @@ public class DiscordBotService : IHostedService, IAsyncDisposable, IDisposable
     /// <summary>Gets the Discord socket client, or null while disconnected.</summary>
     public DiscordSocketClient? Client { get; private set; }
 
+    internal static bool IsConfiguredGuild(string? configuredServerId, ulong guildId) =>
+        ulong.TryParse(configuredServerId?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var configuredGuildId)
+        && configuredGuildId == guildId;
+
+    private bool IsConfiguredGuild(ulong guildId) =>
+        IsConfiguredGuild(DiscordAuthPlugin.Instance?.Configuration.ServerId, guildId);
+
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => StartDiscordBotAsync();
 
@@ -150,12 +157,19 @@ public class DiscordBotService : IHostedService, IAsyncDisposable, IDisposable
         return Task.CompletedTask;
     }
 
-    private Task OnUserJoined(SocketGuildUser user) => _syncService.HandleUserJoinedAsync(user);
+    private Task OnUserJoined(SocketGuildUser user) =>
+        IsConfiguredGuild(user.Guild.Id) ? _syncService.HandleUserJoinedAsync(user) : Task.CompletedTask;
 
-    private Task OnUserLeft(SocketGuild guild, SocketUser user) => _syncService.HandleUserLeftAsync(user);
+    private Task OnUserLeft(SocketGuild guild, SocketUser user) =>
+        IsConfiguredGuild(guild.Id) ? _syncService.HandleUserLeftAsync(user) : Task.CompletedTask;
 
     private async Task OnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> cacheable, SocketGuildUser user)
     {
+        if (!IsConfiguredGuild(user.Guild.Id))
+        {
+            return;
+        }
+
         var jellyfinUser = _syncService.ResolveUserByDiscordId(user.Id.ToString(CultureInfo.InvariantCulture));
         if (jellyfinUser == null)
         {

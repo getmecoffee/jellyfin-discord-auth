@@ -224,6 +224,67 @@ if (adopted != null)
         "linked login returns the same account, renamed");
 }
 
+// 10. Guild events must only affect the configured Discord server.
+Console.WriteLine("Case 10: configured guild filtering");
+Check(DiscordBotService.IsConfiguredGuild("222222222222222222", 222222222222222222UL),
+    "configured guild is accepted");
+Check(!DiscordBotService.IsConfiguredGuild("222222222222222222", 333333333333333333UL),
+    "other guild is rejected");
+Check(!DiscordBotService.IsConfiguredGuild("", 222222222222222222UL),
+    "blank Server ID is rejected");
+Check(!DiscordBotService.IsConfiguredGuild("not-a-number", 222222222222222222UL),
+    "invalid Server ID is rejected");
+
+// 11. Discord link storage must tolerate concurrent login/link/unlink activity.
+Console.WriteLine("Case 11: concurrent Discord link access");
+const int WorkerCount = 8;
+const int Iterations = 1000;
+var expectedLinkCount = WorkerCount * (Iterations - ((Iterations + 2) / 3));
+var concurrentLinks = new SerializableDictionary<Guid, DiscordUser>();
+Exception? concurrentError = null;
+try
+{
+    var workers = Enumerable.Range(0, WorkerCount).Select(worker => Task.Run(() =>
+    {
+        for (var i = 0; i < Iterations; i++)
+        {
+            var key = Guid.NewGuid();
+            concurrentLinks[key] = new DiscordUser { Id = "test", Username = "test" };
+            _ = concurrentLinks.Values.ToList();
+            if (i % 3 == 0)
+            {
+                concurrentLinks.Remove(key);
+            }
+
+            _ = concurrentLinks.Keys.ToList();
+        }
+    })).ToArray();
+    await Task.WhenAll(workers);
+}
+catch (Exception ex)
+{
+    concurrentError = ex;
+}
+
+Check(concurrentError == null, "concurrent link updates do not throw");
+Check(concurrentLinks.Count == expectedLinkCount,
+    $"concurrent link updates preserve count (expected {expectedLinkCount}, actual {concurrentLinks.Count})");
+
+// 12. The synchronized dictionary must retain the predecessor XML format.
+Console.WriteLine("Case 12: Discord link XML round-trip");
+var xmlKey = Guid.NewGuid();
+var xmlLinks = new SerializableDictionary<Guid, DiscordUser>
+{
+    [xmlKey] = new DiscordUser { Id = "1001", Username = "captain", Global_name = "Captain" },
+};
+var xmlSerializer = new System.Xml.Serialization.XmlSerializer(typeof(SerializableDictionary<Guid, DiscordUser>));
+using var xmlWriter = new StringWriter();
+xmlSerializer.Serialize(xmlWriter, xmlLinks);
+using var xmlReader = new StringReader(xmlWriter.ToString());
+var xmlRoundTrip = (SerializableDictionary<Guid, DiscordUser>)xmlSerializer.Deserialize(xmlReader)!;
+Check(xmlRoundTrip.Count == 1 && xmlRoundTrip[xmlKey].Id == "1001",
+    "XML round-trip preserves Discord links");
+
 Console.WriteLine();
 Console.WriteLine(failures.Count == 0
     ? "ALL SIMULATION CASES PASSED"

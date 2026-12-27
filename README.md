@@ -57,6 +57,9 @@ links carry over.
   ID also denies login rather than skipping verification.
 - Admin endpoints (linking, configuration data) require administrator
   permission, not just an authenticated session.
+- Bot events are processed only for the configured Discord server.
+- Discord link storage is synchronized for concurrent logins, admin changes,
+  and XML persistence.
 
 ## Build and test
 
